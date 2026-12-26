@@ -2,6 +2,9 @@
 import csv
 import hashlib
 import io
+import re
+import unicodedata
+from urllib.parse import parse_qsl, urlsplit
 import json
 from datetime import datetime, timezone
 
@@ -16,6 +19,13 @@ from .models import Account, RawItem, Revision, Subject, now
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 2000
 URL = TypeAdapter(HttpUrl)
+
+
+def sensitive(name):
+    key = re.sub(r"[^\w]|_", "", unicodedata.normalize("NFKC",name).casefold())
+    return any(x in key for x in ("cookie","token","password","passwd","secret","authorization",
+                                  "credential","apikey","sessionid","privatekey","accesskey",
+                                  "密钥","密码","令牌","凭证","口令")) or key in {"session","auth","signature","sig","key"}
 
 
 class ExportRow(BaseModel):
@@ -47,7 +57,10 @@ class ExportRow(BaseModel):
     def valid_source(cls, value):
         if value:
             url = URL.validate_python(value)
-            if url.username or url.password:
+            parts = urlsplit(value)
+            if url.username or url.password or any(
+                    sensitive(k) for field in (parts.query,parts.fragment)
+                    for k,_ in parse_qsl(field,keep_blank_values=True)) :
                 raise ValueError()
         return value
 
@@ -110,13 +123,21 @@ def parse(data: bytes, filename: str):
 
 def ingest(db: Session, account_id: int, filename: str, authorization: str, data: bytes):
     records, skipped = parse(data, filename)
-    db.execute(text("BEGIN IMMEDIATE"))
+    return apply_records(db,account_id,filename,authorization,data,records,skipped)
+
+
+def apply_records(db, account_id, filename, authorization, data, records, skipped, *,
+                  phase="legacy", token=None, mapping=None, expected=None,
+                  ignored=0, only_new=False):
+    preview = phase == "preview"
+    db.execute(text("BEGIN" if preview else "BEGIN IMMEDIATE"))
     account = db.get(Account, account_id)
     if account is None:
         raise HTTPException(404, "平台账号不存在")
+    if expected is not None and (account.subject_id,account.updated_at) != expected:
+        raise HTTPException(409, "账号信息已变化，请刷新后重新预检")
     owner = db.get(Subject, account.subject_id)
     digest = hashlib.sha256(data).hexdigest()
-    stamp = now()
     existing = {}
     keys = list(records)
     for offset in range(0, len(keys), 500):
@@ -125,39 +146,75 @@ def ingest(db: Session, account_id: int, filename: str, authorization: str, data
             RawItem.external_id.in_(keys[offset:offset+500]))
         existing.update((item.external_id, (item, rev)) for item, rev in db.execute(query))
 
-    added = updated = stale = 0
+    state = []
+    added = updated = stale = protected = missing_dates = cleared = 0
     pending = []
     for key, (position, row) in records.items():
         fields = row.model_dump(exclude={"external_id"})
+        missing_dates += int(not row.published_at)
+        item = None
         if key in existing:
             item, prev = existing[key]
+            state.append((item.id,item.version,item.updated_at,item.expires_at))
             if expired(item.expires_at):
                 raise HTTPException(403, f"第 {position} 条内容授权已到期，请先更新授权")
             if all(getattr(prev, k) == v for k, v in fields.items()):
                 skipped += 1
+                continue
+            if only_new:
+                protected += 1
                 continue
             if prev.modified_at and row.modified_at < prev.modified_at:
                 stale += 1
                 continue
             if prev.modified_at and row.modified_at == prev.modified_at:
                 raise HTTPException(409, f"第 {position} 条修改时间相同但内容冲突，整批未写入")
-            item.version += 1
-            item.updated_at = stamp
+            cleared += int(any(getattr(prev,k) and not v for k,v in fields.items()))
             updated += 1
         else:
-            item = RawItem(account_id=account.id, external_id=key, version=1,
-                           created_at=stamp, updated_at=stamp)
-            db.add(item)
             added += 1
-        pending.append((item, position, fields))
+        pending.append((key,item,position,fields))
 
+    result = dict(added=added, updated=updated, skipped=skipped, stale=stale, file_sha256=digest)
+    if phase != "legacy":
+        from .models import Semantic, TopicAlias
+        affected = [item.id for _,item,_,_ in pending if item]
+        analyses = []
+        for start in range(0,len(affected),400):
+            analyses.extend(tuple(row) for row in db.execute(select(Semantic.job_id,Semantic.review,
+                Semantic.reviewed_at).where(Semantic.item_id.in_(affected[start:start+400])).order_by(Semantic.job_id)))
+        jobs = {row[0] for row in analyses}
+        aliases = [rid for rid,a,b in db.execute(select(TopicAlias.id,TopicAlias.source_job,TopicAlias.target_job)
+                   .where(TopicAlias.subject_id==owner.id).order_by(TopicAlias.id)) if a in jobs or b in jobs] if jobs else []
+        result.update(protected=protected,ignored_fields=ignored,missing_dates=missing_dates,
+                      cleared=cleared,affected_analyses=len(analyses),affected_rules=len(aliases),
+                      updated_positions=[pos for _,item,pos,_ in pending if item][:20])
+        # The digest binds the preview to the file, target, policy, revisions and dependent analyses.
+        payload = [digest,filename,authorization,mapping,only_new,account.id,account.updated_at,
+                   owner.id,owner.updated_at,state,analyses,aliases,result]
+        snapshot = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
+        if preview:
+            return dict(result,token=snapshot)
+        if phase != "confirm" or not token or snapshot != token:
+            raise HTTPException(409, "文件、账号、授权或现有数据已变化，请重新预检")
+
+    stamp = now()
+    revisions = []
+    for key,item,position,fields in pending:
+        if item is None:
+            item = RawItem(account_id=account.id,external_id=key,version=1,created_at=stamp,updated_at=stamp)
+            db.add(item)
+        else:
+            if expired(item.expires_at):
+                raise HTTPException(403, "写入前授权已到期，整批未写入")
+            item.version += 1
+            item.updated_at = stamp
+        revisions.append((item,position,fields))
     db.flush()
-    for item, position, fields in pending:
-        db.add(Revision(item_id=item.id, version=item.version, imported_at=stamp,
-                        filename=filename, file_sha256=digest, position=position,
-                        authorization=authorization, platform=account.platform, handle=account.handle,
-                        owner_name=owner.name, owner_id=owner.id, **fields))
+    for item,position,fields in revisions:
+        db.add(Revision(item_id=item.id,version=item.version,imported_at=stamp,
+                        filename=filename,file_sha256=digest,position=position,field_map=mapping,
+                        authorization=authorization,platform=account.platform,handle=account.handle,
+                        owner_name=owner.name,owner_id=owner.id,**fields))
     db.commit()
-    return dict(added=added, updated=updated, skipped=skipped, stale=stale, file_sha256=digest)
-
-
+    return result

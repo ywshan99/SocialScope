@@ -4,15 +4,17 @@ import {ElButton,ElSelect,ElOption,ElInput,ElPagination,ElDialog,ElMessage,ElMes
 import {Search,Settings2,Layers,Network,RefreshCw} from 'lucide-vue-next'
 import {request,type Account,type Subject} from './api'
 import type {Config} from './ai'
+import ReviewPanel from './ReviewPanel.vue'
 import EvidenceViewer from './EvidenceViewer.vue'
 
 interface Part {kind:string;text:string;offset:number;run?:number;evidence?:number;warning:boolean;sha:string}
 interface Item {
-  id:number;version:number;job_id:number;platform:string;published:string;device:string;review:string
+  revision:number;hit?:Part;id:number;version:number;job_id:number;platform:string;published:string;device:string;review:string
   parts:Part[];claims:{kind:string;text:string;part:number;start:number}[];truncated:boolean;score?:number
 }
 interface Results {
-  total:number;items:Item[];active:number;missing:number;failed:number;clusters:number;matches:number
+  audit:{approved:number;rejected:number;pending:number;corrected:number}
+  pending_chunks:number;approximate:boolean;duplicate_threshold:number;total:number;items:Item[];active:number;missing:number;failed:number;clusters:number;matches:number
   topics:[string,number][];pairs:{left:number;right:number;score:number;cross:boolean;reason:string}[]
   expires_at:string|null
 }
@@ -79,18 +81,19 @@ async function act(path:string,method:string,body?:object){
 }
 function scrollMark(){document.querySelector('.original mark')?.scrollIntoView({block:'center'})}
 async function remove(row:Item){
-  try{await ElMessageBox.confirm('清除这条内容的向量、分析任务及审核状态？原始内容和媒体将保留。','清除索引')}catch{return}
+  try{await ElMessageBox.confirm('清除这条内容的向量、分析任务及审核历史？原始内容和媒体将保留。','清除索引')}catch{return}
   await act(row.id+'/'+row.job_id,'DELETE')
 }
 async function locate(row:Item,i:number,start=0,word=''){
-  const part=row.parts[i]
+  const part=i<0?row.hit:row.parts[i]
+  if(!part)return
   if(part.run)return viewer.value?.open(part.run,false,part.evidence)
   const current=seq
   try{
     const data=await request<{revision:{title:string;text:string}}>('contents/'+row.id+'?version='+row.version)
     if(seq!==current)return
     source.value=data.revision.title+'\n\n'+data.revision.text
-    const offset=part.offset+start+(part.kind==='正文'?data.revision.title.length+2:0)
+    const offset=Array.from(source.value).slice(0,part.offset+start+(part.kind==='正文'?Array.from(data.revision.title).length+2:0)).join('').length
     mark.value=word||part.text
     prefix.value=source.value.slice(0,offset)
     source.value=source.value.slice(offset+mark.value.length)
@@ -113,16 +116,23 @@ async function locate(row:Item,i:number,start=0,word=''){
       <ElButton type="primary" :disabled="!ready||!owner||saving" @click="act('jobs','POST',{subject_id:owner})">增量分析</ElButton>
     </div>
     <div class="line">
-      <ElInput v-model="query" class="grow" maxlength="200" clearable placeholder="输入一句话，按语义相似度排序" @keyup.enter="search()" @clear="search()"/>
+      <ElInput v-model="query" class="grow" maxlength="200" clearable placeholder="输入一句话，按分块与全文综合排序" @keyup.enter="search()" @clear="search()"/>
       <ElButton :disabled="!owner||busy" @click="search()"><Search :size="16"/>搜索</ElButton>
       <ElButton @click="load" :loading="busy" aria-label="刷新结果"><RefreshCw v-if="!busy" :size="15"/></ElButton>
     </div>
     <div class="hint" v-if="models&&!ready">模型未启用或权重缺失。请检查模型设置，必要时运行 python backend/install_semantic.py。</div>
+    <div v-if="result?.pending_chunks" class="hint">有 {{result.pending_chunks}} 条旧索引需要补建分块，点击增量分析即可保留原审核状态并升级。</div>
     <div v-if="result" class="hint">当前对象 · 队列中 {{result.active}} · 未索引 {{result.missing}}（含授权或归属不符） · 失败 {{result.failed}}　每次最多提交 200 条</div>
   </section>
   <section v-if="error" class="box empty">{{error}}　<button @click="similar=undefined;load()">重试</button></section>
   <section v-else-if="!owner" class="box empty">请先登记分析对象并导入已授权内容</section>
   <template v-else-if="result">
+    <div v-if="result.audit&&result.total" class="audit box">
+      <b>当前范围审核</b><span>待审核 {{result.audit.pending}}</span>
+      <span>已通过 {{result.audit.approved}}</span><span>已驳回 {{result.audit.rejected}}</span>
+      <span>曾纠错 {{result.audit.corrected}} 条</span>
+      <span class="push">审核覆盖 {{Math.round(100*(result.audit.approved+result.audit.rejected)/(result.audit.approved+result.audit.rejected+result.audit.pending))}}%</span>
+    </div>
     <div class="panels">
       <section class="box">
         <h3><Layers :size="18"/>主题分布 <em>排除已驳回</em></h3>
@@ -142,7 +152,7 @@ async function locate(row:Item,i:number,start=0,word=''){
           </div>
           <div v-if="!result.matches" class="empty">暂无相似发布线索</div>
         </div>
-        <div v-if="result.matches" class="hint">显示前 50 对，点击编号查找相似内容。分值为余弦相似度。</div>
+        <div v-if="result.matches" class="hint">{{result.approximate?'近似分组 · ':''}}疑似重复阈值 {{result.duplicate_threshold}} · 显示前 50 对，点击编号查找相似内容。</div>
       </section>
     </div>
     <section class="box">
@@ -153,14 +163,15 @@ async function locate(row:Item,i:number,start=0,word=''){
       <article v-for="r in result.items" :key="r.job_id">
         <div class="line meta">
           <b>{{r.platform}} · #{{r.id}} v{{r.version}}</b>{{r.published.slice(0,10)}} · {{r.device}} · {{labels[r.review]}}
-          <span v-if="r.truncated">部分采样</span><strong v-if="r.parts.some(p=>p.warning)">含疑似指令</strong>
-          <b class="push" v-if="r.score!=null">相似度 {{r.score.toFixed(3)}}</b>
+          <span v-if="r.truncated">媒体或摘要采样</span><strong v-if="r.parts.some(p=>p.warning)">含疑似指令</strong>
+          <b class="push" v-if="r.score!=null">{{submitted?'综合分':'相似度'}} {{r.score.toFixed(3)}}</b>
         </div>
-        <div v-for="c in r.claims.filter(x=>x.kind==='摘要')" :key="c.part" class="quote">
+        <div v-if="r.hit" class="quote hit"><button @click="locate(r,-1)">命中段 ↗</button>{{r.hit.text}}</div>
+        <div v-for="(c,ci) in r.claims.filter(x=>x.kind==='摘要')" :key="ci" class="quote">
           <button @click="locate(r,c.part)">{{r.parts[c.part].kind}} ↗</button>{{c.text}}
         </div>
         <div class="line">
-          <button class="chip" v-for="c in r.claims.filter(x=>x.kind!=='摘要')" :key="c.text" @click="locate(r,c.part,c.start,c.text)">{{c.kind}} · {{c.text}}</button>
+          <button class="chip" v-for="(c,ci) in r.claims.filter(x=>x.kind!=='摘要')" :key="ci" @click="locate(r,c.part,c.start,c.text)">{{c.kind}} · {{c.text}}</button>
         </div>
         <details><summary>核对 {{r.parts.length}} 条输入证据</summary>
           <div v-for="(p,i) in r.parts" :key="i" class="quote">
@@ -169,9 +180,10 @@ async function locate(row:Item,i:number,start=0,word=''){
         </details>
         <div class="line actions">
           <button @click="search(r.id)">查找相似</button>
+          <ReviewPanel :row="r" @changed="load"/>
           <button @click="remove(r)">清除索引</button>
           <span class="push">整条审核</span>
-          <ElButton size="small" v-for="(label,k) in labels" :key="k" :disabled="saving||k===r.review" @click="act(r.id+'/review','PUT',{job_id:r.job_id,status:k})">{{label}}</ElButton>
+          <ElButton size="small" v-for="(label,k) in labels" :key="k" :disabled="saving||k===r.review" @click="act(r.id+'/review','PUT',{job_id:r.job_id,revision:r.revision,status:k})">{{label}}</ElButton>
         </div>
       </article>
       <ElPagination v-if="result.total>12" v-model:current-page="page" :total="result.total" :page-size="12" layout="prev,pager,next" @current-change="load"/>
@@ -195,6 +207,9 @@ async function locate(row:Item,i:number,start=0,word=''){
 .semantic{display:grid;gap:18px;min-width:0}
 .box{min-width:0;padding:0 22px 18px}
 .controls{padding-top:18px}
+.audit{padding:15px 22px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.audit b{color:var(--text)}
+.audit .push{color:var(--accent);font-weight:600}
 .line,.quote,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .line+.line,.hint,.actions{margin-top:14px}
 .push{margin-left:auto}
@@ -211,6 +226,7 @@ h3{padding:0;height:62px}
 article{border-top:1px solid var(--line);padding:20px 0;overflow-wrap:anywhere}
 .meta b{color:var(--text)}
 strong{color:var(--el-color-warning)}
+.hit{background:var(--soft);border-left:3px solid var(--accent);padding:12px}
 .quote{display:grid;grid-template-columns:105px 1fr;margin:12px 0;line-height:1.75;align-items:start}
 button:not(.el-button){color:var(--accent);font-size:13px}
 .chip{background:var(--tint);padding:4px 10px;border-radius:6px}

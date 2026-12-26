@@ -34,6 +34,16 @@ def test_migration_cycle(tmp_path):
         assert db.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name='release_media'").fetchone()
         assert db.execute("PRAGMA foreign_key_list(raw_revisions)").fetchone()[6] == "CASCADE"
     db.close()
+    migrate("downgrade", "008")
+    with sqlite3.connect(path) as db:
+        assert "field_map" not in {row[1] for row in db.execute("pragma table_info(raw_revisions)")}
+        assert db.execute("select text from raw_revisions").fetchone() == ("sample text",)
+    db.close()
+    migrate("upgrade", "009")
+    migrate("check")
+    with sqlite3.connect(path) as db:
+        assert db.execute("select field_map from raw_revisions").fetchone() == (None,)
+    db.close()
     migrate("downgrade", "002")
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT text FROM raw_revisions").fetchone() == ("sample text",)

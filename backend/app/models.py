@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DDL, event, ForeignKey, String, UniqueConstraint
+from sqlalchemy import DDL, JSON, event, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -59,6 +59,7 @@ class Revision(Base):
     handle: Mapped[str]
     owner_name: Mapped[str]
     owner_id: Mapped[int]
+    field_map: Mapped[dict[str,str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 
@@ -181,6 +182,9 @@ class Semantic(Base):
 
 
 TRIGGERS = (
+    """CREATE TRIGGER semantic_completion AFTER UPDATE OF state ON work_queue
+WHEN NEW.state='done' AND OLD.state!='done' AND NEW.kind IN ('ocr','transcription')
+BEGIN DELETE FROM semantic_index WHERE item_id=(SELECT item_id FROM media WHERE id=NEW.media_id); END""",
     """CREATE TRIGGER semantic_item AFTER UPDATE OF version, expires_at, account_id ON raw_items
 BEGIN DELETE FROM semantic_index WHERE item_id = OLD.id; END""",
     """CREATE TRIGGER semantic_owner AFTER UPDATE OF subject_id, platform, handle ON accounts
@@ -199,3 +203,38 @@ BEGIN DELETE FROM work_queue WHERE id=OLD.job_id AND kind='semantic'; END""",
 
 for trigger in TRIGGERS:
     event.listen(Base.metadata, "after_create", DDL(trigger.replace("CREATE TRIGGER", "CREATE TRIGGER IF NOT EXISTS")))
+
+
+class ChunkIndex(Base):
+    __tablename__ = "semantic_chunks"
+    job_id: Mapped[int] = mapped_column(ForeignKey("semantic_index.job_id", ondelete="CASCADE"), primary_key=True)
+    body_hash: Mapped[str]
+    vectors: Mapped[bytes] = mapped_column(deferred=True)
+
+
+class ReviewEvent(Base):
+    __tablename__ = "semantic_reviews"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("semantic_index.job_id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[str] = mapped_column(default=now)
+    claim_index: Mapped[int | None]
+    previous: Mapped[str]
+    replacement: Mapped[str]
+    old_status: Mapped[str]
+    new_status: Mapped[str]
+
+
+class TopicAlias(Base):
+    __tablename__ = "topic_aliases"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[str] = mapped_column(default=now)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"), index=True)
+    source_job: Mapped[int] = mapped_column(ForeignKey("semantic_index.job_id", ondelete="CASCADE"), unique=True)
+    target_job: Mapped[int] = mapped_column(ForeignKey("semantic_index.job_id", ondelete="CASCADE"), index=True)
+
+
+event.listen(TopicAlias.__table__, "after_create", DDL("""CREATE TRIGGER alias_review AFTER UPDATE OF review, claims ON semantic_index
+WHEN NEW.review != 'approved' OR NEW.claims IS NOT OLD.claims
+BEGIN DELETE FROM topic_aliases WHERE source_job=OLD.job_id OR target_job=OLD.job_id; END"""))

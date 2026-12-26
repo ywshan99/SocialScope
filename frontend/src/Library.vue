@@ -163,6 +163,10 @@ async function remove(row:Summary){
       <dt>授权声明</dt><dd>{{revision.authorization==='own'?'本人创作':'已获授权'}}</dd>
       <dt>导入时间</dt><dd>{{date(revision.imported_at)}}</dd>
       <dt>来源文件</dt><dd>{{revision.filename}} · 第 {{revision.position}} 条</dd>
+      <template v-if="revision.field_map">
+        <dt>导入字段映射</dt>
+        <dd><div v-for="(name,key) in revision.field_map" :key="key">{{name}} → {{key}}</div></dd>
+      </template>
       <dt>SHA-256</dt><dd><code>{{revision.file_sha256}}</code></dd>
     </dl>
   </article>

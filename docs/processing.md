@@ -30,5 +30,5 @@
 - GET /api/jobs 支持 page 与 state。POST /api/jobs/{id}/{action} 支持 pause、resume、cancel、retry。非法状态转换返回 409。
 - GET /api/media/{id}/outputs 读取当前元数据和产物索引。GET /api/outputs/{id}/file 提供授权的图片或 WAV，支持 Range。
 - GET /api/storage 统计空间，POST /api/storage/clear 按媒体 ids 清除产物，POST /api/storage/compact 需显式提供 confirmed 为 true。
-- GET /api/pipelines 列出可用与预留阶段。GET /api/media/{id}/pipelines 返回有权限访问的输入计划、缺少的前置文件和预期证据类型。OCR 使用图片原件或带时间戳的关键帧，语音转写使用 WAV，多模态理解使用原件、元数据及可用的帧和音轨。第五阶段已启用本地 OCR 和转写，参阅[本地分析说明](local-ai.md)。媒体级 multimodal 仍是输入计划。第六阶段以内容为单位调用 POST /api/semantic/jobs，在同一队列运行 semantic 任务，取消、暂停和恢复沿用上述状态机。来源失效会移除相应索引及语义任务。详见[语义分析](semantic.md)。
+- GET /api/pipelines 列出可用与预留阶段。GET /api/media/{id}/pipelines 返回有权限访问的输入计划、缺少的前置文件和预期证据类型。OCR 使用图片原件或带时间戳的关键帧，语音转写使用 WAV，多模态理解使用原件、元数据及可用的帧和音轨。第五阶段已启用本地 OCR 和转写，参阅[本地分析说明](local-ai.md)。媒体级 multimodal 仍是输入计划。第六阶段起以内容为单位调用 POST /api/semantic/jobs，在同一队列运行 semantic 任务，取消、暂停和恢复沿用上述状态机。来源失效会移除相应索引及语义任务。详见[语义分析](semantic.md)。
 

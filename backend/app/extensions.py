@@ -13,6 +13,9 @@ class RawItem:
     source_url: str
     kind: Literal["text", "image", "audio", "video"]
     untrusted_content: str
+    title: str = ""
+    published_at: str = ""
+    modified_at: str = ""
 
 
 @dataclass(frozen=True)

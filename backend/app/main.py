@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .trends.routes import router as trends_router
 from .semantic.routes import router as semantic_router
 from .api import router
 from .ai.routes import router as ai_router
@@ -34,8 +35,9 @@ async def lifespan(app):
         worker.close()
 
 
-app = FastAPI(title="SocialScope", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="SocialScope", version="0.12.0", lifespan=lifespan)
 app.state.engine = engine
+app.include_router(trends_router)
 app.include_router(semantic_router)
 app.include_router(ai_router)
 app.include_router(jobs_router)

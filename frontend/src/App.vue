@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { defineAsyncComponent, computed, ref, watchEffect, onMounted, onUnmounted } from 'vue'
+import { defineAsyncComponent, nextTick, computed, ref, watchEffect, onMounted, onUnmounted } from 'vue'
 import { ElButton, ElInput, ElMessageBox, ElMessage, ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { LayoutDashboard, ScanText, ListChecks, Images, Files, Users, AtSign, Layers, Plus, Moon, Sun, RefreshCw, PanelLeft, Database, ChevronRight, ArrowRight, Search, UserRoundPlus, CalendarDays, Link2, UserRound } from 'lucide-vue-next'
+import { ChartNoAxesCombined, LayoutDashboard, ScanText, ListChecks, Images, Files, Users, AtSign, Layers, Plus, Moon, Sun, RefreshCw, PanelLeft, Database, ChevronRight, ArrowRight, Search, UserRoundPlus, CalendarDays, Link2, UserRound } from 'lucide-vue-next'
 import Distribution from './Distribution.vue'
 import Editor from './Editor.vue'
 import Library from './Library.vue'
 import Jobs from './Jobs.vue'
+const Trends=defineAsyncComponent(()=>import('./Trends.vue'))
+const trends=ref<InstanceType<typeof Trends>>()
 const Semantic=defineAsyncComponent(()=>import('./Semantic.vue'))
 const semantic=ref<InstanceType<typeof Semantic>>()
 import Analysis from './Analysis.vue'
@@ -17,8 +19,8 @@ const media=ref<InstanceType<typeof MediaLibrary>>()
 const library=ref<InstanceType<typeof Library>>()
 import { request, type Subject, type Account } from './api'
 
-const pages=['工作台','分析对象','平台账号','内容库','媒体库','任务中心','本地分析','语义分析']
-const icons=[LayoutDashboard, Users, AtSign, Files, Images, ListChecks, ScanText, Layers]
+const pages=['工作台','分析对象','平台账号','内容库','媒体库','任务中心','本地分析','语义分析','趋势分析']
+const icons=[LayoutDashboard, Users, AtSign, Files, Images, ListChecks, ScanText, Layers, ChartNoAxesCombined]
 const page=ref(0), owner=ref(0), search=ref(''), collapsed=ref(false)
 const dark=ref(localStorage.theme==='dark')
 watchEffect(()=>{
@@ -42,11 +44,18 @@ const filtered=computed(()=>accounts.value.filter(a=>(!owner.value||owner.value=
 const time=(iso:string)=>new Date(iso).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
 function go(index:number,id=0){
   page.value=index
+  void nextTick(scrollNav)
   search.value=''
   owner.value=id
 }
+function scrollNav(){
+  if(window.innerWidth<=700)document.querySelector('aside button.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+onMounted(()=>window.addEventListener('resize',scrollNav))
+onUnmounted(()=>window.removeEventListener('resize',scrollNav))
 let generation=0
 async function reload(){
+  trends.value?.load()
   semantic.value?.load()
   jobs.value?.load()
   analysis.value?.load()
@@ -111,6 +120,7 @@ function add(){
       <div class="title">
         <div><h1>{{pages[page]}}</h1>
           <p v-if="!page"><CalendarDays :size="15"/>{{today}}</p>
+          <p v-else-if="page===8">按已审核内容比较发布节奏、主题变化与平台差异</p>
           <p v-else-if="page===7">检索手动关联账号的内容，核对主题与跨平台发布线索</p>
           <p v-else-if="page===6">管理模型、分析记录和原始证据引用</p>
           <p v-else-if="page===5">查看后台处理进度，检查数据完整性与存储占用</p>
@@ -118,7 +128,8 @@ function add(){
           <p v-else-if="page===3">管理已授权的原始内容与历史版本</p>
           <p v-else>{{page===1?'管理创作者、机构及其关联账号':'管理手动登记的账号及其归属'}}</p>
         </div>
-        <ElButton v-if="page===7" size="large" @click="go(5)">查看任务</ElButton>
+        <ElButton v-if="page===8" size="large" @click="go(7)">前往语义分析</ElButton>
+        <ElButton v-else-if="page===7" size="large" @click="go(5)">查看任务</ElButton>
         <ElButton v-else-if="page>=5" type="primary" size="large" @click="go(4)">前往媒体库</ElButton>
         <ElButton v-else type="primary" size="large" :disabled="!online" @click="add"><Plus/>{{page===4?(accounts.length?'导入媒体':'管理平台账号'):page===3?(accounts.length?'导入内容':'管理平台账号'):page===2&&subjects.length?'添加平台账号':'新建分析对象'}}</ElButton>
       </div>
@@ -129,6 +140,7 @@ function add(){
           <div>{{m.name}}<div><strong>{{online===undefined?'—':m.value}}</strong>{{m.unit}}</div></div>
         </section>
       </div>
+      <Trends v-if="page===8" ref="trends" :subjects="subjects" :accounts="accounts"/>
       <Semantic v-if="page===7" ref="semantic" :subjects="subjects" :accounts="accounts"/>
       <Analysis v-if="page===6" ref="analysis"/>
       <Jobs v-if="page===5" ref="jobs"/>

@@ -97,6 +97,11 @@ def test_fusion(c):
     if voice:
         assert any(p["kind"]=="语音" and "start_ms" in p["locator"] for p in parts)
     assert {"正文","图片","关键帧"} <= {p["kind"] for p in parts}
+    from sqlalchemy.orm import Session
+    from app.semantic.sources import snapshot
+    from app.semantic.batch import prefetch
+    with Session(c.app.state.engine) as db:
+        assert snapshot(db,1) == snapshot(db,1,media_rows=prefetch(db,[1])[1])
     assert c.delete("/api/ai/runs/"+str(next(p["run"] for p in parts if "run" in p))).is_success
     assert not search(c)["items"]
 

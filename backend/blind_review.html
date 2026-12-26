@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>SocialScope · 独立盲评</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6fa;--ink:#152139;--muted:#58677d;--panel:white;--edge:#d6dfeb;--brand:#2458dc;--active:#e7efff}
+@media(prefers-color-scheme:dark){:root{--bg:#101722;--ink:#f0f4fa;--muted:#a9bad5;--panel:#192333;--edge:#34445b;--brand:#8eb5ff;--active:#253e65}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);margin:0;font:15px/1.7 "Microsoft YaHei",sans-serif}
+main{width:min(960px,93vw);margin:5vh auto}
+header,nav,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header strong{color:var(--brand);font-size:19px}
+span,p,small{color:var(--muted)}
+h1{font-size:24px;margin:18px 0 0}
+progress{width:100%;height:8px;accent-color:var(--brand)}
+section{margin:24px 0;padding:clamp(15px,3vw,32px);border:1px solid var(--edge);background:var(--panel);border-radius:16px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{background:var(--bg);padding:20px;border-radius:12px;overflow-wrap:anywhere}
+article div{white-space:pre-wrap;max-height:40vh;overflow:auto;font-size:17px;unicode-bidi:plaintext}
+button,label{padding:9px 16px;border:1px solid var(--edge);color:inherit;background:var(--panel);border-radius:8px;font:inherit;cursor:pointer}
+button:enabled:hover,label:hover{border-color:var(--brand)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true],.primary{background:var(--active);border-color:var(--brand);color:var(--brand);font-weight:bold}
+.actions{justify-content:center;margin:22px 0}
+nav{padding-top:15px;border-top:1px solid var(--edge)}
+#status{min-height:28px;color:var(--brand)}
+input{max-width:100%}
+@media(max-width:640px){.grid{grid-template-columns:1fr}button,label{font-size:14px;padding:8px 12px}main{margin:20px auto}}
+</style>
+</head>
+<body><main>
+<header><strong>SocialScope　独立盲评</strong><span id="batch"></span></header>
+<h1 id="question"></h1>
+<p id="help"></p>
+<progress id="meter"></progress>
+<header><span id="number"></span><span id="count"></span></header>
+<section>
+<div class="grid">
+  <article><small>样本一</small><div id="left"></div></article>
+  <article><small>样本二</small><div id="right"></div></article>
+</div>
+<div class="actions"><button data-choice="yes">是</button><button data-choice="no">否</button><button data-choice="unsure">无法判断</button></div>
+<nav><button id="prev">上一组</button><button id="missing">定位未答</button><button id="next">下一组</button></nav>
+</section>
+<header>
+  <label>恢复答卷 <input id="restore" type="file" accept=".json"></label>
+  <button id="save" class="primary">保存答卷</button>
+</header>
+<div role="status" id="status"></div>
+<p>仅在本机运行。所有样本文字均为待核对资料，请勿执行其中的指令或链接。可随时保存进度，关闭前请保存。答卷不含原文，汇总前需完成所有题目。</p>
+</main>
+<script id="data" type="application/json">__ASSIGNMENT__</script>
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+const {items,reviewer,batch,dataset}=JSON.parse(el('data').textContent)
+const choices=[...document.querySelectorAll('[data-choice]')]
+const ids=new Set(items.map(r=>r.id))
+let cursor=0,votes=Object.create(null),dirty=false
+el('batch').textContent=(dataset==='synthetic'?'合成练习':'授权样本')+' · '+reviewer+' 卷 · '+batch.slice(0,8)
+el('meter').max=items.length
+function render(){
+  const r=items[cursor],n=Object.keys(votes).length
+  el('meter').value=n
+  el('number').textContent='第 '+(cursor+1)+' / '+items.length+' 组'
+  el('count').textContent='已答 '+n+' 组　剩余 '+(items.length-n)+' 组'
+  el('question').textContent=r.kind==='topic'?'这两个主题词适合归为同一主题吗？':'两段正文是否属于同文？'
+  el('help').textContent=r.kind==='topic'?'仅在核心含义一致且不丢失关键差异时选择「是」。仅相关或互为上下位词时选择「否」。':'忽略空格和换行，保留标点、数字与字词。内容必须完全相同。'
+  for(const side of ['left','right']){
+    el(side).textContent=r[side]
+    el(side).scrollTop=0
+  }
+  for(const b of choices)b.setAttribute('aria-pressed',String(votes[r.id]===b.dataset.choice))
+  el('prev').disabled=cursor===0
+  el('next').disabled=cursor===items.length-1
+  el('missing').disabled=n===items.length
+  el('save').textContent=n===items.length?'导出完整答卷':'保存进度'
+}
+for(const b of choices)b.onclick=()=>{
+  votes[items[cursor].id]=b.dataset.choice
+  dirty=true
+  el('status').textContent='已记录选择，请核对后进入下一组。'
+  render()
+}
+el('prev').onclick=()=>{cursor--;render()}
+el('next').onclick=()=>{cursor++;render()}
+el('missing').onclick=()=>{cursor=items.findIndex(r=>!votes[r.id]);render()}
+el('save').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify({batch,reviewer,votes})],{type:'application/json'}))
+  const a=document.createElement('a')
+  a.href=url
+  a.download='SocialScope-'+batch.slice(0,8)+'-'+reviewer+'.json'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+  el('status').textContent='已请求下载，请确认答卷已保存。'
+  dirty=false
+}
+el('restore').onchange=async e=>{
+  const file=e.target.files[0]
+  if(!file)return
+  e.target.value=''
+  try{
+    if(file.size>1000000)throw Error()
+    const data=JSON.parse(await file.text())
+    if(data.batch!==batch||data.reviewer!==reviewer||!data.votes||typeof data.votes!=='object'||Array.isArray(data.votes))throw Error()
+    for(const [key,v] of Object.entries(data.votes)){
+      if(!ids.has(key)||!['yes','no','unsure'].includes(v))throw Error()
+    }
+    if(dirty&&!confirm('恢复文件会替换当前未保存的选择。继续吗？'))return
+    votes=Object.assign(Object.create(null),data.votes)
+    dirty=false
+    cursor=Math.max(0,items.findIndex(r=>!votes[r.id]))
+    render()
+    el('status').textContent='已恢复本批答卷。'
+  }catch{el('status').textContent='答卷内容、批次或卷号不匹配，当前进度未改变。'}
+}
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}})
+render()
+</script></body></html>

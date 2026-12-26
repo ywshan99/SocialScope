@@ -32,6 +32,7 @@ export interface Detail {
     filename:string
     position:number
     file_sha256:string
+    field_map:Record<string,string>|null
     authorization:'own'|'permitted'
   }
 }
@@ -39,17 +40,3 @@ export interface Detail {
 export function date(value:string){
   return value ? new Date(value).toLocaleString('zh-CN',{hour12:false}) : '未提供'
 }
-
-export async function upload(file:File, account:number, basis:string){
-  const response=await fetch('/api/accounts/'+account+'/imports',{
-    method:'POST',body:file,headers:{
-      'Content-Type':'application/octet-stream',
-      'X-Filename':encodeURIComponent(file.name),
-      'X-Authorization-Basis':basis
-    }
-  })
-  const data=await response.json().catch(()=>null)
-  if(!response.ok||!data) throw new Error(data?.message||'服务不可用，请刷新内容列表核对结果')
-  return data as {added:number;updated:number;skipped:number;stale:number}
-}
-
