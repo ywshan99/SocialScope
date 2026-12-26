@@ -27,7 +27,7 @@ python backend/install_voice.py
 
 ## 信任边界与开发接口
 
-- Provider 只能在 backend/app/ai/providers.py 中显式注册经审查的本地实现。设置只接受固定字段，不能上传插件、传入模型路径、脚本或自定义提示词。
+- 媒体 Provider 在 backend/app/ai/providers.py 显式注册，语义 Provider 在 backend/app/semantic/runtime.py 使用同一注册类独立登记。详见[第六阶段语义分析](semantic.md)。设置只接受固定字段，不能上传插件、传入模型路径、脚本或自定义提示词。
 - 模型输入是宿主校验后的像素或 PCM 数据。OCR 和转写文本始终作为不可信数据，不传给执行器或工具，不渲染 HTML。疑似指令提示只是辅助标注，安全边界不依赖关键词命中。
 - Pydantic 拒绝未知字段、非有限置信度、无效文本和非法区间。宿主对照图像或音轨校验边界，生成来源 ID 与坐标，不接受模型指定的来源。执行前及发布时复核授权和归属。
 - GET /api/ai/providers 和 PUT /api/ai/providers/{kind} 管理配置。POST /api/ai/jobs/{kind} 接收 ids 数组，kind 为 ocr 或 transcription。

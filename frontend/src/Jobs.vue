@@ -88,7 +88,7 @@ defineExpose({load})
     <table>
       <thead><tr><th>任务 / 提交时间</th><th>状态</th><th>进度与结果</th><th>操作</th></tr></thead>
       <tbody><tr v-for="j in rows.items" :key="j.id">
-        <td><b><Film v-if="j.media_id" :size="15"/><ShieldCheck v-else :size="15"/>{{j.filename||'全库完整性检查'}}</b><em>{{aiNames[j.kind]||''}} #{{j.id}} · {{date(j.created_at)}}</em></td>
+        <td><b><Film v-if="j.media_id" :size="15"/><ShieldCheck v-else :size="15"/>{{j.filename||(j.kind==='semantic'?'语义分析':'全库完整性检查')}}</b><em>{{aiNames[j.kind]||''}} #{{j.id}} · {{date(j.created_at)}}</em></td>
         <td><span :class="j.state">{{labels[j.state]}}</span><em>执行 {{j.attempt}} 次</em></td>
         <td><ElProgress :percentage="j.progress" :stroke-width="6" :status="j.state==='failed'?'exception':j.state==='done'?'success':undefined"/><em>{{j.message||'等待处理'}}</em></td>
         <td>

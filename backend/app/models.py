@@ -163,3 +163,39 @@ class Citation(Record, Base):
     __table_args__ = {"sqlite_autoincrement": True}
     evidence_id: Mapped[int] = mapped_column(ForeignKey("analysis_evidence.id", ondelete="CASCADE"), unique=True)
     note: Mapped[str]
+
+
+class Semantic(Base):
+    __tablename__ = "semantic_index"
+    item_id: Mapped[int] = mapped_column(ForeignKey("raw_items.id", ondelete="CASCADE"), primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("work_queue.id", ondelete="CASCADE"), unique=True)
+    fingerprint: Mapped[str]
+    expires_at: Mapped[str | None]
+    models: Mapped[str]
+    config: Mapped[str]
+    device: Mapped[str | None]
+    vector: Mapped[bytes | None]
+    claims: Mapped[str | None]
+    review: Mapped[str] = mapped_column(default="pending")
+    reviewed_at: Mapped[str | None]
+
+
+TRIGGERS = (
+    """CREATE TRIGGER semantic_item AFTER UPDATE OF version, expires_at, account_id ON raw_items
+BEGIN DELETE FROM semantic_index WHERE item_id = OLD.id; END""",
+    """CREATE TRIGGER semantic_owner AFTER UPDATE OF subject_id, platform, handle ON accounts
+BEGIN DELETE FROM semantic_index WHERE item_id IN (SELECT id FROM raw_items WHERE account_id=OLD.id); END""",
+    """CREATE TRIGGER semantic_media BEFORE DELETE ON media
+BEGIN DELETE FROM semantic_index WHERE item_id = OLD.item_id; END""",
+    """CREATE TRIGGER semantic_grant AFTER UPDATE OF expires_at, item_id ON media
+BEGIN DELETE FROM semantic_index WHERE item_id = OLD.item_id; END""",
+    """CREATE TRIGGER semantic_run BEFORE DELETE ON work_queue WHEN OLD.kind IN ('ocr','transcription')
+BEGIN DELETE FROM semantic_index WHERE item_id = (SELECT item_id FROM media WHERE id=OLD.media_id); END""",
+    """CREATE TRIGGER semantic_evidence AFTER INSERT ON analysis_evidence
+BEGIN DELETE FROM semantic_index WHERE item_id = (SELECT item_id FROM media JOIN work_queue ON media.id=work_queue.media_id WHERE work_queue.id=NEW.job_id); END""",
+    """CREATE TRIGGER semantic_cleanup AFTER DELETE ON semantic_index
+BEGIN DELETE FROM work_queue WHERE id=OLD.job_id AND kind='semantic'; END""",
+)
+
+for trigger in TRIGGERS:
+    event.listen(Base.metadata, "after_create", DDL(trigger.replace("CREATE TRIGGER", "CREATE TRIGGER IF NOT EXISTS")))

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watchEffect, onMounted, onUnmounted } from 'vue'
+import { defineAsyncComponent, computed, ref, watchEffect, onMounted, onUnmounted } from 'vue'
 import { ElButton, ElInput, ElMessageBox, ElMessage, ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { LayoutDashboard, ScanText, ListChecks, Images, Files, Users, AtSign, Layers, Plus, Moon, Sun, RefreshCw, PanelLeft, Database, ChevronRight, ArrowRight, Search, UserRoundPlus, CalendarDays, Link2, UserRound } from 'lucide-vue-next'
@@ -7,6 +7,8 @@ import Distribution from './Distribution.vue'
 import Editor from './Editor.vue'
 import Library from './Library.vue'
 import Jobs from './Jobs.vue'
+const Semantic=defineAsyncComponent(()=>import('./Semantic.vue'))
+const semantic=ref<InstanceType<typeof Semantic>>()
 import Analysis from './Analysis.vue'
 const analysis=ref<InstanceType<typeof Analysis>>()
 const jobs=ref<InstanceType<typeof Jobs>>()
@@ -15,8 +17,8 @@ const media=ref<InstanceType<typeof MediaLibrary>>()
 const library=ref<InstanceType<typeof Library>>()
 import { request, type Subject, type Account } from './api'
 
-const pages=['工作台','分析对象','平台账号','内容库','媒体库','任务中心','本地分析']
-const icons=[LayoutDashboard, Users, AtSign, Files, Images, ListChecks, ScanText]
+const pages=['工作台','分析对象','平台账号','内容库','媒体库','任务中心','本地分析','语义分析']
+const icons=[LayoutDashboard, Users, AtSign, Files, Images, ListChecks, ScanText, Layers]
 const page=ref(0), owner=ref(0), search=ref(''), collapsed=ref(false)
 const dark=ref(localStorage.theme==='dark')
 watchEffect(()=>{
@@ -45,6 +47,7 @@ function go(index:number,id=0){
 }
 let generation=0
 async function reload(){
+  semantic.value?.load()
   jobs.value?.load()
   analysis.value?.load()
   const current=++generation
@@ -108,13 +111,15 @@ function add(){
       <div class="title">
         <div><h1>{{pages[page]}}</h1>
           <p v-if="!page"><CalendarDays :size="15"/>{{today}}</p>
+          <p v-else-if="page===7">检索手动关联账号的内容，核对主题与跨平台发布线索</p>
           <p v-else-if="page===6">管理模型、分析记录和原始证据引用</p>
           <p v-else-if="page===5">查看后台处理进度，检查数据完整性与存储占用</p>
           <p v-else-if="page===4">管理本地媒体、导入任务与授权期限</p>
           <p v-else-if="page===3">管理已授权的原始内容与历史版本</p>
           <p v-else>{{page===1?'管理创作者、机构及其关联账号':'管理手动登记的账号及其归属'}}</p>
         </div>
-        <ElButton v-if="page>=5" type="primary" size="large" @click="go(4)">前往媒体库</ElButton>
+        <ElButton v-if="page===7" size="large" @click="go(5)">查看任务</ElButton>
+        <ElButton v-else-if="page>=5" type="primary" size="large" @click="go(4)">前往媒体库</ElButton>
         <ElButton v-else type="primary" size="large" :disabled="!online" @click="add"><Plus/>{{page===4?(accounts.length?'导入媒体':'管理平台账号'):page===3?(accounts.length?'导入内容':'管理平台账号'):page===2&&subjects.length?'添加平台账号':'新建分析对象'}}</ElButton>
       </div>
       <p v-if="online===false" class="error">本地服务连接失败，数据可能已过期。请检查后端后点击刷新。</p>
@@ -124,6 +129,7 @@ function add(){
           <div>{{m.name}}<div><strong>{{online===undefined?'—':m.value}}</strong>{{m.unit}}</div></div>
         </section>
       </div>
+      <Semantic v-if="page===7" ref="semantic" :subjects="subjects" :accounts="accounts"/>
       <Analysis v-if="page===6" ref="analysis"/>
       <Jobs v-if="page===5" ref="jobs"/>
       <div v-show="page===4">

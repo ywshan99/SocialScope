@@ -20,7 +20,7 @@ function select(e?:Evidence){
   if(e?.locator.frame_ms!=null)void nextTick(jump)
   if(e&&player.value)player.value.currentTime=e.locator.start_ms/1000
 }
-async function open(id:number,only=false){
+async function open(id:number,only=false,evidenceId?:number){
   const token=++seq
   result.value=undefined
   error.value=''
@@ -31,7 +31,7 @@ async function open(id:number,only=false){
     const data=await request<Detail>('ai/runs/'+id)
     if(seq!==token)return
     result.value=data
-    select(files.value[0])
+    select(evidenceId?files.value.find(e=>e.id===evidenceId):files.value[0])
   }catch(e){if(token===seq)error.value=(e as Error).message}
 }
 defineExpose({open})

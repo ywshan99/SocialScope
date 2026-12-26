@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import session
-from .models import Account, Subject, RawItem, Revision, Media, MediaBlob, MediaTask, Work, Output, Analysis, Citation, EvidenceRow, ModelSetting
+from .models import Account, Subject, RawItem, Revision, Media, MediaBlob, MediaTask, Work, Output, Analysis, Citation, EvidenceRow, ModelSetting, Semantic
 from .schemas import AccountInput, AccountView, SubjectInput, SubjectView
 
 router = APIRouter(prefix="/api")
@@ -33,7 +33,7 @@ def save(db, row, payload):
 
 @router.get("/health")
 def health(db: DB):
-    for model in (Subject, Account, RawItem, Revision, Media, MediaBlob, MediaTask, Work, Output, Analysis, Citation, EvidenceRow, ModelSetting):
+    for model in (Subject, Account, RawItem, Revision, Media, MediaBlob, MediaTask, Work, Output, Analysis, Citation, EvidenceRow, ModelSetting, Semantic):
         db.execute(select(model).limit(1))
     return {"status": "ok"}
 

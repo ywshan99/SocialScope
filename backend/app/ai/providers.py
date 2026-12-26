@@ -73,7 +73,7 @@ WEIGHTS = {
 }
 
 
-@lru_cache(maxsize=12)
+@lru_cache(maxsize=64)
 def verified(path, size, modified, digest):
     with path.open("rb") as source:
         return hashlib.file_digest(source,"sha256").hexdigest()==digest
@@ -166,6 +166,6 @@ def settings(db,kind):
     row = db.get(ModelSetting, kind)
     if row:
         return Settings.model_validate_json(row.config)
-    return Settings(device="cpu" if kind=="ocr" else "auto")
+    return Settings(device="cpu" if kind=="ocr" else "auto", min_free_mb=2048 if kind=="llm" else 1536)
 
 

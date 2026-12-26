@@ -82,7 +82,9 @@ def control(key: Key, action: Literal["pause","resume","retry","cancel"], db: DB
     if state=="queued":
         if job.media_id and not accessible(db,db.get(Media,job.media_id)):
             raise HTTPException(403,"请先恢复媒体及所属内容授权")
-        if db.scalar(select(Work.id).where(Work.media_id==job.media_id, Work.state.in_(ACTIVE), Work.id!=key)):
+        if job.media_id and db.scalar(select(Work.id).where(Work.media_id==job.media_id, Work.state.in_(ACTIVE), Work.id!=key)):
+            raise HTTPException(409,"已有相同任务在队列中")
+        if job.kind=="audit" and db.scalar(select(Work.id).where(Work.kind=="audit", Work.state.in_(ACTIVE), Work.id!=key)):
             raise HTTPException(409,"已有相同任务在队列中")
         job.progress = 0
     job.state, job.message = state, message

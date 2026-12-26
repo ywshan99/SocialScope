@@ -9,6 +9,8 @@ from threading import Event, Thread
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session
 
+from .semantic import engine as fusion, runtime
+from .models import Semantic
 from .ai.execution import execute, check_owner
 from .ai.providers import registry, settings
 from .models import Analysis, EvidenceRow, now, Media, MediaBlob, Output, RawItem, Work
@@ -98,6 +100,7 @@ def audit(engine, check):
 class Worker:
     def __init__(self, engine):
         self.engine = engine
+        self.last_cleanup = 0
         self.stop = Event()
         self.thread = Thread(target=self.loop, daemon=True, name="media-queue")
 
@@ -110,6 +113,8 @@ class Worker:
     def close(self):
         self.stop.set()
         self.thread.join(timeout=8)
+        if not self.thread.is_alive():
+            runtime.release(True)
 
     def loop(self):
         while not self.stop.is_set():
@@ -121,6 +126,11 @@ class Worker:
             self.stop.wait(.5)
 
     def step(self):
+        runtime.release()
+        if time.monotonic() - self.last_cleanup > 30:
+            with write(self.engine) as db:
+                db.execute(delete(Semantic).where(Semantic.expires_at <= now()))
+            self.last_cleanup = time.monotonic()
         with Session(self.engine) as reader:
             if not reader.scalar(select(Work.id).where(Work.state=="queued").limit(1)):
                 return False
@@ -158,7 +168,11 @@ class Worker:
 
         try:
             outputs = []
-            if job.kind in registry.items:
+            if job.kind == "semantic":
+                result = fusion.execute(self.engine, job, check)
+                message = "已更新语义索引与证据"
+            elif job.kind in registry.items:
+                runtime.release(True)
                 device, evidence = execute(self.engine, job, check)
                 message = f"提取 {len(evidence)} 条证据"
             elif job.kind == "audit":
@@ -178,7 +192,9 @@ class Worker:
             with write(self.engine) as db:
                 row = current(db)
                 authorize(db)
-                if job.kind in registry.items:
+                if job.kind == "semantic":
+                    fusion.publish(db, job, result)
+                elif job.kind in registry.items:
                     run = db.get(Analysis,job.id)
                     check_owner(db,db.get(Media,job.media_id),run)
                     if not settings(db,job.kind).enabled:
